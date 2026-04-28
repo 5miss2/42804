@@ -382,12 +382,13 @@ class ClassService:
         booking.cancellation_reason = reason
         booking.cancelled_at = datetime.now()
         
-        if booking.is_on_waitlist:
-            gym_class.current_waitlist -= 1
-            self._update_waitlist_positions(class_id=gym_class.id)
-        else:
-            gym_class.current_participants -= 1
-            self._process_waitlist(class_id=gym_class.id)
+        if gym_class:
+            if booking.is_on_waitlist:
+                gym_class.current_waitlist -= 1
+                self._update_waitlist_positions(class_id=gym_class.id)
+            else:
+                gym_class.current_participants -= 1
+                self._process_waitlist(class_id=gym_class.id)
         
         self.db.commit()
         
@@ -408,7 +409,7 @@ class ClassService:
     def _process_waitlist(self, class_id: int) -> ClassBooking:
         gym_class = self.get_class_by_id(class_id)
         
-        if not gym_class.waitlist_enabled or gym_class.is_full:
+        if not gym_class or not gym_class.waitlist_enabled or gym_class.is_full:
             return None
         
         waitlist_booking = self.db.query(ClassBooking).filter(
