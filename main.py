@@ -546,12 +546,20 @@ def class_menu(db):
         print_header("团体课程管理")
         options = [
             "新增课程",
+            "批量创建课程",
             "查看所有课程",
+            "高级搜索课程",
             "预约课程",
-            "查看课程预约情况",
+            "查看课程详情",
+            "查看课程等待列表",
             "取消课程",
             "取消预约",
-            "标记考勤"
+            "标记考勤",
+            "批量标记考勤",
+            "查看课程统计",
+            "查看教练课程统计",
+            "查看热门课程",
+            "标记课程完成"
         ]
         print_menu(options)
         
@@ -564,9 +572,34 @@ def class_menu(db):
             print_header("新增课程")
             name = get_input("课程名称")
             trainer_id = get_int_input("教练ID", min_value=1)
+            
+            print("\n  可用课程类型:")
+            for key, config in Config.CLASS_TYPES.items():
+                print(f"  {key}: {config['name']}")
+            class_type = get_input("请选择课程类型 (可选)", required=False)
+            
+            print("\n  可用难度级别:")
+            for key, config in Config.CLASS_LEVELS.items():
+                print(f"  {key}: {config['name']} - {config['description']}")
+            class_level = get_input("请选择难度级别 (可选，默认 all_levels)", required=False) or 'all_levels'
+            
             description = get_input("课程描述 (可选)", required=False)
             duration = get_int_input("课程时长（分钟）", min_value=30, max_value=180, required=False) or 60
             max_participants = get_int_input("最大参与人数", min_value=1, max_value=100, required=False) or 20
+            
+            is_free_choice = get_input("是否免费课程? (y/n，默认 y)", required=False)
+            is_free = is_free_choice.lower() != 'n' if is_free_choice else True
+            
+            price = 0.0
+            if not is_free:
+                price = get_float_input("课程价格", min_value=0)
+            
+            waitlist_choice = get_input("是否启用等待列表? (y/n，默认 n)", required=False)
+            waitlist_enabled = waitlist_choice.lower() == 'y'
+            max_waitlist = 10
+            if waitlist_enabled:
+                max_waitlist = get_int_input("等待列表最大人数", min_value=1, max_value=50, required=False) or 10
+            
             class_date = get_date_input("课程日期")
             class_time = get_time_input("课程时间")
             location = get_input("上课地点 (可选)", required=False)
@@ -575,52 +608,221 @@ def class_menu(db):
                 gym_class = class_service.create_class(
                     name=name,
                     trainer_id=trainer_id,
+                    class_type=class_type if class_type else None,
+                    class_level=class_level,
                     description=description,
                     duration=duration,
                     max_participants=max_participants,
+                    price=price,
+                    is_free=is_free,
                     class_date=class_date,
                     class_time=class_time,
-                    location=location
+                    location=location,
+                    waitlist_enabled=waitlist_enabled,
+                    max_waitlist=max_waitlist
                 )
                 trainer = trainer_service.get_trainer_by_id(trainer_id)
                 trainer_name = trainer.name if trainer else "未知"
                 
+                type_config = Config.CLASS_TYPES.get(class_type, {}) if class_type else {}
+                type_name = type_config.get('name', '未分类')
+                level_config = Config.CLASS_LEVELS.get(class_level, {})
+                level_name = level_config.get('name', class_level)
+                
                 print(f"\n  课程创建成功！")
                 print(f"  课程ID: {gym_class.id}")
                 print(f"  课程名称: {gym_class.name}")
+                print(f"  课程类型: {type_name}")
+                print(f"  难度级别: {level_name}")
                 print(f"  教练: {trainer_name}")
                 print(f"  日期: {gym_class.class_date.strftime('%Y-%m-%d')}")
                 print(f"  时间: {gym_class.class_time}")
                 print(f"  时长: {gym_class.duration}分钟")
+                print(f"  价格: {'免费' if gym_class.is_free else f'{gym_class.price}元'}")
                 print(f"  地点: {gym_class.location or '未指定'}")
                 print(f"  最大参与人数: {gym_class.max_participants}")
+                print(f"  等待列表: {'已启用' if gym_class.waitlist_enabled else '未启用'}")
             except Exception as e:
                 print(f"\n  创建课程失败: {e}")
         
         elif choice == 2:
+            print_header("批量创建课程")
+            name = get_input("课程名称")
+            trainer_id = get_int_input("教练ID", min_value=1)
+            
+            print("\n  可用课程类型:")
+            for key, config in Config.CLASS_TYPES.items():
+                print(f"  {key}: {config['name']}")
+            class_type = get_input("请选择课程类型 (可选)", required=False)
+            
+            print("\n  可用难度级别:")
+            for key, config in Config.CLASS_LEVELS.items():
+                print(f"  {key}: {config['name']}")
+            class_level = get_input("请选择难度级别 (可选，默认 all_levels)", required=False) or 'all_levels'
+            
+            description = get_input("课程描述 (可选)", required=False)
+            duration = get_int_input("课程时长（分钟）", min_value=30, max_value=180, required=False) or 60
+            max_participants = get_int_input("最大参与人数", min_value=1, max_value=100, required=False) or 20
+            
+            start_date = get_date_input("开始日期")
+            end_date = get_date_input("结束日期")
+            
+            print("\n  选择上课的星期几（可多选，用逗号分隔）:")
+            print("  0: 周一, 1: 周二, 2: 周三, 3: 周四, 4: 周五, 5: 周六, 6: 周日")
+            days_input = get_input("请输入星期几的数字（例如：1,3,5 表示周二、周四、周六）")
+            
+            try:
+                days_of_week = [int(day.strip()) for day in days_input.split(',')]
+                for day in days_of_week:
+                    if day < 0 or day > 6:
+                        raise ValueError(f"星期几必须在 0-6 之间，输入值: {day}")
+            except ValueError as e:
+                print(f"\n  输入错误: {e}")
+                continue
+            
+            class_time = get_time_input("课程时间")
+            location = get_input("上课地点 (可选)", required=False)
+            
+            try:
+                created_classes = class_service.create_batch_classes(
+                    name=name,
+                    trainer_id=trainer_id,
+                    class_type=class_type if class_type else None,
+                    class_level=class_level,
+                    description=description,
+                    duration=duration,
+                    max_participants=max_participants,
+                    start_date=start_date,
+                    end_date=end_date,
+                    class_time=class_time,
+                    days_of_week=days_of_week,
+                    location=location
+                )
+                
+                print(f"\n  批量创建完成！")
+                print(f"  成功创建 {len(created_classes)} 节课程")
+                if created_classes:
+                    print(f"\n  创建的课程列表:")
+                    for gym_class in created_classes[:10]:
+                        print(f"    - {gym_class.class_date.strftime('%Y-%m-%d')} {gym_class.class_time}")
+                    if len(created_classes) > 10:
+                        print(f"    ... 还有 {len(created_classes) - 10} 节课程")
+            except Exception as e:
+                print(f"\n  批量创建课程失败: {e}")
+        
+        elif choice == 3:
             print_header("所有课程列表")
+            
+            print("\n  筛选条件（留空表示不筛选）:")
             start_date = get_date_input("开始日期 (可选)", required=False)
             end_date = get_date_input("结束日期 (可选)", required=False)
             
+            print("\n  课程状态:")
+            print("  1. 所有状态")
+            print("  2. 已排定 (scheduled)")
+            print("  3. 已完成 (completed)")
+            print("  4. 已取消 (cancelled)")
+            status_choice = get_int_input("请选择状态 (可选，输入0跳过)", 0, 4, required=False)
+            
+            status_map = {2: 'scheduled', 3: 'completed', 4: 'cancelled'}
+            status = status_map.get(status_choice)
+            
+            is_full_choice = get_input("是否只显示满员课程? (y/n，默认 n)", required=False)
+            is_full = is_full_choice.lower() == 'y' if is_full_choice else None
+            
             classes = class_service.get_all_classes(
+                status=status,
                 start_date=start_date,
-                end_date=end_date
+                end_date=end_date,
+                is_full=is_full
             )
             
             if not classes:
                 print("  暂无课程数据。")
             else:
-                print(f"\n  课程列表:")
-                print(f"  {'ID':<5} {'名称':<20} {'教练':<15} {'日期':<15} {'时间':<10} {'人数':<10} {'状态':<10}")
-                print("  " + "-"*90)
+                print(f"\n  课程列表 (共 {len(classes)} 节):")
+                print(f"  {'ID':<5} {'名称':<18} {'类型':<12} {'难度':<10} {'日期':<12} {'时间':<8} {'人数':<10} {'状态':<10}")
+                print("  " + "-"*100)
                 for gym_class in classes:
                     trainer = trainer_service.get_trainer_by_id(gym_class.trainer_id)
                     trainer_name = trainer.name if trainer else "未知"
-                    date_str = gym_class.class_date.strftime("%Y-%m-%d") if gym_class.class_date else ""
+                    
+                    type_config = Config.CLASS_TYPES.get(gym_class.class_type, {}) if gym_class.class_type else {}
+                    type_name = type_config.get('name', '-')[:10]
+                    level_config = Config.CLASS_LEVELS.get(gym_class.class_level, {})
+                    level_name = level_config.get('name', gym_class.class_level)[:8]
+                    
+                    date_str = gym_class.class_date.strftime("%m-%d") if gym_class.class_date else ""
                     participants_str = f"{gym_class.current_participants}/{gym_class.max_participants}"
-                    print(f"  {gym_class.id:<5} {gym_class.name:<20} {trainer_name:<15} {date_str:<15} {gym_class.class_time:<10} {participants_str:<10} {gym_class.status:<10}")
+                    
+                    status_text = {
+                        'scheduled': '已排定',
+                        'completed': '已完成',
+                        'cancelled': '已取消'
+                    }.get(gym_class.status, gym_class.status)
+                    
+                    print(f"  {gym_class.id:<5} {gym_class.name[:16]:<18} {type_name:<12} {level_name:<10} {date_str:<12} {gym_class.class_time:<8} {participants_str:<10} {status_text:<10}")
         
-        elif choice == 3:
+        elif choice == 4:
+            print_header("高级搜索课程")
+            
+            print("\n  搜索条件（留空表示不限制）:")
+            keyword = get_input("关键词（课程名称或描述）", required=False)
+            
+            print("\n  可用课程类型:")
+            for key, config in Config.CLASS_TYPES.items():
+                print(f"  {key}: {config['name']}")
+            class_type = get_input("课程类型 (可选)", required=False)
+            
+            print("\n  可用难度级别:")
+            for key, config in Config.CLASS_LEVELS.items():
+                print(f"  {key}: {config['name']}")
+            class_level = get_input("难度级别 (可选)", required=False)
+            
+            start_date = get_date_input("开始日期 (可选)", required=False)
+            end_date = get_date_input("结束日期 (可选)", required=False)
+            
+            min_price = get_float_input("最低价格 (可选)", min_value=0, required=False)
+            max_price = get_float_input("最高价格 (可选)", min_value=0, required=False)
+            
+            is_full_choice = get_input("是否只显示未满员课程? (y/n，默认 n)", required=False)
+            is_full = None
+            if is_full_choice:
+                is_full = not (is_full_choice.lower() == 'y')
+            
+            try:
+                classes = class_service.search_classes(
+                    keyword=keyword if keyword else None,
+                    class_type=class_type if class_type else None,
+                    class_level=class_level if class_level else None,
+                    start_date=start_date,
+                    end_date=end_date,
+                    min_price=min_price,
+                    max_price=max_price,
+                    is_full=is_full
+                )
+                
+                if not classes:
+                    print(f"\n  未找到符合条件的课程。")
+                else:
+                    print(f"\n  搜索结果 (共 {len(classes)} 节课程):")
+                    print(f"  {'ID':<5} {'名称':<18} {'类型':<12} {'难度':<10} {'日期':<12} {'时间':<8} {'价格':<10} {'人数':<10}")
+                    print("  " + "-"*100)
+                    for gym_class in classes:
+                        type_config = Config.CLASS_TYPES.get(gym_class.class_type, {}) if gym_class.class_type else {}
+                        type_name = type_config.get('name', '-')[:10]
+                        level_config = Config.CLASS_LEVELS.get(gym_class.class_level, {})
+                        level_name = level_config.get('name', gym_class.class_level)[:8]
+                        
+                        date_str = gym_class.class_date.strftime("%m-%d") if gym_class.class_date else ""
+                        price_str = "免费" if gym_class.is_free else f"{gym_class.price}元"
+                        participants_str = f"{gym_class.current_participants}/{gym_class.max_participants}"
+                        
+                        print(f"  {gym_class.id:<5} {gym_class.name[:16]:<18} {type_name:<12} {level_name:<10} {date_str:<12} {gym_class.class_time:<8} {price_str:<10} {participants_str:<10}")
+            except Exception as e:
+                print(f"\n  搜索课程失败: {e}")
+        
+        elif choice == 5:
             print_header("预约课程")
             member_id = get_int_input("请输入会员ID", min_value=1)
             member = member_service.get_member_by_id(member_id)
@@ -638,7 +840,13 @@ def class_menu(db):
             
             try:
                 booking = class_service.book_class(member_id, class_id)
-                print(f"\n  课程预约成功！")
+                
+                if booking.is_on_waitlist:
+                    print(f"\n  课程已满，已加入等待列表！")
+                    print(f"  等待列表位置: {booking.waitlist_position}")
+                else:
+                    print(f"\n  课程预约成功！")
+                
                 print(f"  预约ID: {booking.id}")
                 print(f"  会员: {member.name}")
                 print(f"  课程: {gym_class.name}")
@@ -647,8 +855,8 @@ def class_menu(db):
             except Exception as e:
                 print(f"\n  预约课程失败: {e}")
         
-        elif choice == 4:
-            print_header("查看课程预约情况")
+        elif choice == 6:
+            print_header("查看课程详情")
             class_id = get_int_input("请输入课程ID", min_value=1)
             gym_class = class_service.get_class_by_id(class_id)
             
@@ -659,48 +867,122 @@ def class_menu(db):
             trainer = trainer_service.get_trainer_by_id(gym_class.trainer_id)
             trainer_name = trainer.name if trainer else "未知"
             
-            print(f"\n  课程信息:")
-            print(f"  名称: {gym_class.name}")
+            type_config = Config.CLASS_TYPES.get(gym_class.class_type, {}) if gym_class.class_type else {}
+            type_name = type_config.get('name', '未分类')
+            level_config = Config.CLASS_LEVELS.get(gym_class.class_level, {})
+            level_name = level_config.get('name', gym_class.class_level)
+            
+            status_text = {
+                'scheduled': '已排定',
+                'completed': '已完成',
+                'cancelled': '已取消'
+            }.get(gym_class.status, gym_class.status)
+            
+            print(f"\n  课程详情:")
+            print(f"  课程ID: {gym_class.id}")
+            print(f"  课程名称: {gym_class.name}")
+            print(f"  课程类型: {type_name}")
+            print(f"  难度级别: {level_name}")
             print(f"  教练: {trainer_name}")
             print(f"  日期: {gym_class.class_date.strftime('%Y-%m-%d')}")
             print(f"  时间: {gym_class.class_time}")
-            print(f"  当前预约人数: {gym_class.current_participants}/{gym_class.max_participants}")
+            print(f"  时长: {gym_class.duration}分钟")
+            print(f"  价格: {'免费' if gym_class.is_free else f'{gym_class.price}元'}")
+            print(f"  地点: {gym_class.location or '未指定'}")
+            print(f"  状态: {status_text}")
+            print(f"\n  预约情况:")
+            print(f"  最大参与人数: {gym_class.max_participants}")
+            print(f"  当前预约人数: {gym_class.current_participants}")
+            print(f"  可用名额: {gym_class.available_spots}")
+            print(f"  是否满员: {'是' if gym_class.is_full else '否'}")
             
-            bookings = class_service.get_class_bookings(class_id)
+            if gym_class.waitlist_enabled:
+                print(f"\n  等待列表:")
+                print(f"  等待列表最大人数: {gym_class.max_waitlist}")
+                print(f"  当前等待列表人数: {gym_class.current_waitlist}")
             
-            if not bookings:
-                print(f"\n  该课程暂无预约记录。")
-            else:
-                print(f"\n  预约列表:")
-                print(f"  {'预约ID':<8} {'会员':<15} {'预约时间':<20} {'状态':<10} {'考勤':<10}")
-                print("  " + "-"*75)
+            bookings = class_service.get_class_bookings(class_id, status='confirmed', include_waitlist=False)
+            
+            if bookings:
+                print(f"\n  预约列表 ({len(bookings)} 人):")
+                print(f"  {'预约ID':<8} {'会员':<15} {'预约时间':<20} {'考勤':<10}")
+                print("  " + "-"*60)
                 for booking in bookings:
                     member = member_service.get_member_by_id(booking.member_id)
                     member_name = member.name if member else "未知"
                     booking_time = booking.booking_date.strftime("%Y-%m-%d %H:%M") if booking.booking_date else ""
-                    print(f"  {booking.id:<8} {member_name:<15} {booking_time:<20} {booking.status:<10} {booking.attendance_status:<10}")
+                    
+                    attendance_text = {
+                        'pending': '未确认',
+                        'present': '出席',
+                        'absent': '缺席'
+                    }.get(booking.attendance_status, booking.attendance_status)
+                    
+                    print(f"  {booking.id:<8} {member_name:<15} {booking_time:<20} {attendance_text:<10}")
+            
+            waitlist = class_service.get_waitlist(class_id)
+            if waitlist:
+                print(f"\n  等待列表 ({len(waitlist)} 人):")
+                print(f"  {'位置':<6} {'会员':<15} {'预约时间':<20}")
+                print("  " + "-"*45)
+                for booking in waitlist:
+                    member = member_service.get_member_by_id(booking.member_id)
+                    member_name = member.name if member else "未知"
+                    booking_time = booking.booking_date.strftime("%Y-%m-%d %H:%M") if booking.booking_date else ""
+                    print(f"  {booking.waitlist_position:<6} {member_name:<15} {booking_time:<20}")
         
-        elif choice == 5:
+        elif choice == 7:
+            print_header("查看课程等待列表")
+            class_id = get_int_input("请输入课程ID", min_value=1)
+            gym_class = class_service.get_class_by_id(class_id)
+            
+            if not gym_class:
+                print(f"\n  未找到ID为 {class_id} 的课程。")
+                continue
+            
+            if not gym_class.waitlist_enabled:
+                print(f"\n  该课程未启用等待列表。")
+                continue
+            
+            waitlist = class_service.get_waitlist(class_id)
+            
+            if not waitlist:
+                print(f"\n  该课程等待列表为空。")
+                print(f"  当前等待列表人数: {gym_class.current_waitlist}/{gym_class.max_waitlist}")
+            else:
+                print(f"\n  等待列表 ({gym_class.current_waitlist}/{gym_class.max_waitlist} 人):")
+                print(f"  {'位置':<6} {'会员':<15} {'手机号':<15} {'预约时间':<20}")
+                print("  " + "-"*60)
+                for booking in waitlist:
+                    member = member_service.get_member_by_id(booking.member_id)
+                    member_name = member.name if member else "未知"
+                    member_phone = member.phone if member else "-"
+                    booking_time = booking.booking_date.strftime("%Y-%m-%d %H:%M") if booking.booking_date else ""
+                    print(f"  {booking.waitlist_position:<6} {member_name:<15} {member_phone:<15} {booking_time:<20}")
+        
+        elif choice == 8:
             print_header("取消课程")
             class_id = get_int_input("请输入课程ID", min_value=1)
+            reason = get_input("取消原因 (可选)", required=False)
             
             try:
-                result = class_service.cancel_class(class_id)
+                result = class_service.cancel_class(class_id, reason)
                 print(f"\n  课程取消成功！")
             except Exception as e:
                 print(f"\n  取消课程失败: {e}")
         
-        elif choice == 6:
+        elif choice == 9:
             print_header("取消预约")
             booking_id = get_int_input("请输入预约ID", min_value=1)
+            reason = get_input("取消原因 (可选)", required=False)
             
             try:
-                result = class_service.cancel_booking(booking_id)
+                result = class_service.cancel_booking(booking_id, reason)
                 print(f"\n  预约取消成功！")
             except Exception as e:
                 print(f"\n  取消预约失败: {e}")
         
-        elif choice == 7:
+        elif choice == 10:
             print_header("标记考勤")
             booking_id = get_int_input("请输入预约ID", min_value=1)
             
@@ -717,6 +999,161 @@ def class_menu(db):
                 print(f"\n  考勤标记成功！状态: {status_text}")
             except Exception as e:
                 print(f"\n  标记考勤失败: {e}")
+        
+        elif choice == 11:
+            print_header("批量标记考勤")
+            class_id = get_int_input("请输入课程ID", min_value=1)
+            gym_class = class_service.get_class_by_id(class_id)
+            
+            if not gym_class:
+                print(f"\n  未找到ID为 {class_id} 的课程。")
+                continue
+            
+            bookings = class_service.get_class_bookings(class_id, status='confirmed', include_waitlist=False)
+            
+            if not bookings:
+                print(f"\n  该课程暂无预约记录。")
+                continue
+            
+            print(f"\n  课程预约列表:")
+            print(f"  {'序号':<6} {'会员':<15} {'当前状态':<10}")
+            print("  " + "-"*35)
+            
+            attendance_list = {}
+            for i, booking in enumerate(bookings, 1):
+                member = member_service.get_member_by_id(booking.member_id)
+                member_name = member.name if member else "未知"
+                
+                attendance_text = {
+                    'pending': '未确认',
+                    'present': '出席',
+                    'absent': '缺席'
+                }.get(booking.attendance_status, booking.attendance_status)
+                
+                print(f"  {i:<6} {member_name:<15} {attendance_text:<10}")
+                attendance_list[i] = booking.member_id
+            
+            print(f"\n  请输入出席会员的序号（用逗号分隔，例如：1,3,5）")
+            print(f"  输入 'all' 表示全部出席，输入 'none' 表示全部缺席")
+            present_input = get_input("请输入")
+            
+            final_attendance = {}
+            
+            if present_input.lower() == 'all':
+                for member_id in attendance_list.values():
+                    final_attendance[member_id] = 'present'
+            elif present_input.lower() == 'none':
+                for member_id in attendance_list.values():
+                    final_attendance[member_id] = 'absent'
+            else:
+                try:
+                    present_indices = [int(idx.strip()) for idx in present_input.split(',')]
+                    for i, member_id in attendance_list.items():
+                        if i in present_indices:
+                            final_attendance[member_id] = 'present'
+                        else:
+                            final_attendance[member_id] = 'absent'
+                except ValueError as e:
+                    print(f"\n  输入错误: {e}")
+                    continue
+            
+            try:
+                marked_count = class_service.mark_class_attendance(class_id, final_attendance)
+                print(f"\n  批量标记完成！共标记 {marked_count} 人")
+            except Exception as e:
+                print(f"\n  批量标记考勤失败: {e}")
+        
+        elif choice == 12:
+            print_header("查看课程统计")
+            class_id = get_int_input("请输入课程ID", min_value=1)
+            
+            try:
+                stats = class_service.get_class_statistics(class_id)
+                
+                print(f"\n  课程统计:")
+                print(f"  课程ID: {stats['class_id']}")
+                print(f"  课程名称: {stats['class_name']}")
+                print(f"\n  预约情况:")
+                print(f"  最大容量: {stats['max_participants']} 人")
+                print(f"  当前预约: {stats['current_participants']} 人")
+                print(f"  可用名额: {stats['available_spots']} 个")
+                print(f"  是否满员: {'是' if stats['is_full'] else '否'}")
+                print(f"\n  等待列表:")
+                print(f"  等待列表启用: {'是' if stats['waitlist_enabled'] else '否'}")
+                print(f"  等待列表人数: {stats['waitlist_count']} 人")
+                print(f"\n  考勤情况:")
+                print(f"  总预约人数: {stats['total_bookings']} 人")
+                print(f"  出席人数: {stats['present_count']} 人")
+                print(f"  缺席人数: {stats['absent_count']} 人")
+                print(f"  未确认人数: {stats['pending_count']} 人")
+                print(f"  出勤率: {stats['attendance_rate']}%")
+            except Exception as e:
+                print(f"\n  获取课程统计失败: {e}")
+        
+        elif choice == 13:
+            print_header("查看教练课程统计")
+            trainer_id = get_int_input("请输入教练ID", min_value=1)
+            start_date = get_date_input("开始日期 (可选)", required=False)
+            end_date = get_date_input("结束日期 (可选)", required=False)
+            
+            try:
+                stats = class_service.get_trainer_class_statistics(
+                    trainer_id=trainer_id,
+                    start_date=start_date,
+                    end_date=end_date
+                )
+                
+                print(f"\n  教练课程统计:")
+                print(f"  教练ID: {stats['trainer_id']}")
+                print(f"  教练姓名: {stats['trainer_name']}")
+                print(f"\n  课程统计:")
+                print(f"  总课程数: {stats['total_classes']} 节")
+                print(f"  已排定: {stats['scheduled_classes']} 节")
+                print(f"  已完成: {stats['completed_classes']} 节")
+                print(f"  已取消: {stats['cancelled_classes']} 节")
+                print(f"\n  参与情况:")
+                print(f"  总参与人次: {stats['total_participants']} 人次")
+                print(f"  总容量: {stats['total_capacity']} 人次")
+                print(f"  平均占用率: {stats['avg_occupancy_rate']}%")
+                print(f"\n  考勤情况:")
+                print(f"  总预约人次: {stats['total_bookings']} 人次")
+                print(f"  平均出勤率: {stats['attendance_rate']}%")
+            except Exception as e:
+                print(f"\n  获取教练统计失败: {e}")
+        
+        elif choice == 14:
+            print_header("查看热门课程")
+            start_date = get_date_input("开始日期 (可选)", required=False)
+            end_date = get_date_input("结束日期 (可选)", required=False)
+            limit = get_int_input("显示排名数量", min_value=1, max_value=20, required=False) or 10
+            
+            try:
+                popular_classes = class_service.get_popular_classes(
+                    start_date=start_date,
+                    end_date=end_date,
+                    limit=limit
+                )
+                
+                if not popular_classes:
+                    print(f"\n  暂无课程数据。")
+                else:
+                    print(f"\n  热门课程类型排名 TOP {len(popular_classes)}:")
+                    print(f"  {'排名':<6} {'课程类型':<20} {'课程数':<10} {'总参与人次':<12}")
+                    print("  " + "-"*55)
+                    for i, cls in enumerate(popular_classes, 1):
+                        print(f"  {i:<6} {cls['class_type_name']:<20} {cls['class_count']:<10} {cls['total_participants']:<12}")
+            except Exception as e:
+                print(f"\n  获取热门课程失败: {e}")
+        
+        elif choice == 15:
+            print_header("标记课程完成")
+            class_id = get_int_input("请输入课程ID", min_value=1)
+            
+            try:
+                result = class_service.complete_class(class_id)
+                print(f"\n  课程已标记为完成！")
+            except Exception as e:
+                print(f"\n  标记课程完成失败: {e}")
 
 def equipment_menu(db):
     equipment_service = EquipmentService(db)

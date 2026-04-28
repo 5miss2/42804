@@ -75,14 +75,21 @@ class GymClass(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), nullable=False)
     trainer_id = Column(Integer, ForeignKey('trainers.id'), nullable=False)
+    class_type = Column(String(50))
+    class_level = Column(String(20), default='all_levels')
     description = Column(Text)
     duration = Column(Integer, nullable=False)
     max_participants = Column(Integer, nullable=False)
     current_participants = Column(Integer, default=0)
+    price = Column(Float, default=0.0)
+    is_free = Column(Integer, default=1)
     class_date = Column(DateTime, nullable=False)
     class_time = Column(String(20), nullable=False)
     location = Column(String(100))
     status = Column(String(20), default='scheduled')
+    waitlist_enabled = Column(Integer, default=0)
+    max_waitlist = Column(Integer, default=10)
+    current_waitlist = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
     
@@ -91,6 +98,18 @@ class GymClass(Base):
     
     def __repr__(self):
         return f"<GymClass {self.name}>"
+    
+    @property
+    def available_spots(self):
+        return self.max_participants - self.current_participants
+    
+    @property
+    def is_full(self):
+        return self.current_participants >= self.max_participants
+    
+    @property
+    def waitlist_available(self):
+        return self.waitlist_enabled and self.current_waitlist < self.max_waitlist
 
 class ClassBooking(Base):
     __tablename__ = 'class_bookings'
@@ -101,6 +120,10 @@ class ClassBooking(Base):
     booking_date = Column(DateTime, default=datetime.now)
     status = Column(String(20), default='confirmed')
     attendance_status = Column(String(20), default='pending')
+    is_on_waitlist = Column(Integer, default=0)
+    waitlist_position = Column(Integer, default=0)
+    cancellation_reason = Column(Text)
+    cancelled_at = Column(DateTime)
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
     
